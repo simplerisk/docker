@@ -25,7 +25,8 @@ name: Publish testing images + promote
 # the single SSM promote are unchanged.
 #
 # Dry run: dispatch this workflow from `testing` with dry_run=true to build,
-# merge and scan under <VERSION>-nativetest-php8x tags. It moves no real tag (no
+# merge and scan under <VERSION>-nativetest-php8x tags (and the full-stack image
+# under <VERSION>-nativetest-jammy/-noble). It moves no real tag (no
 # bare <VERSION>, no :testing) and does not promote. The `testing` environment
 # only admits the `testing` branch, so a dry run cannot be dispatched from a
 # feature branch.
@@ -55,8 +56,9 @@ on:
     inputs:
       dry_run:
         description: >
-          Build, merge and scan under <VERSION>-nativetest-php8x tags only: no bare
-          <VERSION>, no :testing, no SSM promote.
+          Build, merge and scan under <VERSION>-nativetest-php8x (and
+          -nativetest-jammy/-noble) tags only: no bare <VERSION>, no :testing,
+          no SSM promote.
         type: boolean
         default: false
 
@@ -394,6 +396,27 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
+      # A dry run (INFIX=-nativetest) pushes only <VERSION>-nativetest-jammy/-noble: never
+      # the real <VERSION>-jammy/-noble, the bare <VERSION> or :testing, the same rule
+      # merge-minimal follows.
+      - name: Compute the full-stack tags
+        id: tags
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          INFIX: ${{ needs.resolve.outputs.infix }}
+        run: |
+          set -euo pipefail
+          echo "jammy=${FULL_IMAGE_NAME}:${VERSION}${INFIX}-jammy" >> "$GITHUB_OUTPUT"
+          {
+            echo "noble<<EOF"
+            echo "${FULL_IMAGE_NAME}:${VERSION}${INFIX}-noble"
+            if [ -z "$INFIX" ]; then
+              echo "${FULL_IMAGE_NAME}:${VERSION}"
+              echo "${FULL_IMAGE_NAME}:testing"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and push jammy — <VERSION>-jammy
         uses: docker/build-push-action@v7
         with:
@@ -402,7 +425,7 @@ jobs:
           push: true
           platforms: linux/amd64
           build-args: ubuntu_version_code=jammy
-          tags: ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}-jammy
+          tags: ${{ steps.tags.outputs.jammy }}
           cache-from: type=gha,scope=full-testing-jammy
           cache-to: type=gha,mode=max,scope=full-testing-jammy
 
@@ -414,10 +437,7 @@ jobs:
           push: true
           platforms: linux/amd64
           build-args: ubuntu_version_code=noble
-          tags: |
-            ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}-noble
-            ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}
-            ${{ env.FULL_IMAGE_NAME }}:testing
+          tags: ${{ steps.tags.outputs.noble }}
           cache-from: type=gha,scope=full-testing-noble
           cache-to: type=gha,mode=max,scope=full-testing-noble
 
@@ -426,14 +446,14 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/grype-scan
         with:
-          image: ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}-jammy
+          image: ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}${{ needs.resolve.outputs.infix }}-jammy
           label: published-full-jammy
       - name: Scan noble (published)
         id: scannoble
         continue-on-error: true
         uses: ./.github/actions/grype-scan
         with:
-          image: ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}-noble
+          image: ${{ env.FULL_IMAGE_NAME }}:${{ needs.resolve.outputs.version }}${{ needs.resolve.outputs.infix }}-noble
           label: published-full-noble
       - name: Fail on critical findings
         if: ${{ steps.scanjammy.outcome == 'failure' || steps.scannoble.outcome == 'failure' }}
