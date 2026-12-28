@@ -36,3 +36,13 @@ To run the container in standalone mode, execute the command:
 ```
 docker run --name simplerisk -d -p 80:80 -p 443:443 simplerisk/simplerisk
 ```
+
+### Encryption key
+
+Releases that manage their own encryption key keep it in `/var/www/simplerisk/includes/Components/Encryption/key`. It is not in a database dump, and encrypted data cannot be read without it. Back it up whenever you back up the database, and store the two apart:
+
+```
+docker cp simplerisk:/var/www/simplerisk/includes/Components/Encryption/key ./simplerisk-key-backup
+```
+
+This image keeps the application, its configuration and the database in one container. If you plan to upgrade by replacing the container, use [`simplerisk-minimal`](../simplerisk-minimal) and its `stack.yml`, which keep the database and the key on their own volumes.

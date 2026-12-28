@@ -157,7 +157,13 @@ RUN phpenmod ldap && \\
     sed -i 's/\\(ServerSignature\\) On/\\1 Off/g' /etc/apache2/conf-enabled/security.conf
 
 # Permissions
-RUN chown -R www-data: /var/www/simplerisk
+# The encryption key directory is not in the bundle (a key is per install). It is
+# created here, owned by the web server user, because Docker copies an image
+# directory's owner and mode onto a new named volume mounted over it; without it
+# the volume is root:root and the app cannot write its key.
+RUN mkdir -p /var/www/simplerisk/includes/Components/Encryption/key && \\
+    chown -R www-data: /var/www/simplerisk && \\
+    chmod 770 /var/www/simplerisk/includes/Components/Encryption/key
 RUN chown -R www-data: /var/log/simplerisk
 
 # Setting up cronjob

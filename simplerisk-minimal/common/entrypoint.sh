@@ -66,13 +66,14 @@ config_define() {
 
 # Run the mysql client as the privileged setup user, reading SQL from stdin.
 # Arguments are passed as an argv array (never through a shell string), and the
-# password via MYSQL_PWD, so no value is subject to shell interpretation.
+# password via MYSQL_PWD, so no value is subject to shell interpretation. Any
+# arguments are passed on to the client.
 mysql_setup() {
 	local -a flags=()
 	# DB_SSL_FLAGS is an internal value from set_db_ssl_flags (client-specific TLS flags)
 	[ -n "${DB_SSL_FLAGS:-}" ] && read -ra flags <<< "$DB_SSL_FLAGS"
 	MYSQL_PWD="$DB_SETUP_PASS" mysql ${flags[@]+"${flags[@]}"} \
-		-u "$DB_SETUP_USER" -h "$SIMPLERISK_DB_HOSTNAME" -P "$SIMPLERISK_DB_PORT"
+		-u "$DB_SETUP_USER" -h "$SIMPLERISK_DB_HOSTNAME" -P "$SIMPLERISK_DB_PORT" "$@"
 }
 
 fatal_error(){
@@ -115,7 +116,27 @@ load_file_envs() {
 	done
 }
 
+# Print the application password a previous start wrote to config.php, or nothing.
+# With DB_SETUP=automatic and no SIMPLERISK_DB_PASSWORD the password is random, and
+# config.php is the only place it is kept: a restart that generated another one
+# would lock the app out of its own database. Placeholders and the old image's
+# default are not passwords this entrypoint generated, so they are ignored.
+previous_db_password() {
+	local config="$1" value
+	[ -f "$config" ] || return 0
+	# shellcheck disable=SC2016
+	value=$(php -d display_errors=0 -r 'include $argv[1]; echo defined("DB_PASSWORD") ? DB_PASSWORD : "";' "$config" 2>/dev/null) || return 0
+	case "$value" in
+		''|simplerisk|__DB_PASSWORD__) ;;
+		*) printf '%s' "$value" ;;
+	esac
+}
+
 set_db_password(){
+	if [ "${DB_SETUP:-}" = "automatic" ] && [ -z "${SIMPLERISK_DB_PASSWORD:-}" ] && [ -n "${PREVIOUS_DB_PASSWORD:-}" ]; then
+		SIMPLERISK_DB_PASSWORD="$PREVIOUS_DB_PASSWORD"
+		print_log "initial_setup:info" "No password was provided; keeping the one already in config.php."
+	fi
 	if [[ "${DB_SETUP:-}" = automatic* ]]; then
 		# shellcheck disable=SC2015
 		[ -z "${SIMPLERISK_DB_PASSWORD:-}" ] && SIMPLERISK_DB_PASSWORD=$(generate_random_password) && print_log "initial_setup:warn" "As no password was provided and this is a first time setup, a random password has been generated ($SIMPLERISK_DB_PASSWORD)"
@@ -158,6 +179,9 @@ validate_db_upgrade(){
 set_config(){
 	local CONFIG_PATH='/var/www/simplerisk/includes/config.php'
 	local CONFIG_SAMPLE_PATH='/var/www/simplerisk/includes/config.sample.php'
+
+	# Read before the sample overwrites it (see previous_db_password)
+	PREVIOUS_DB_PASSWORD="$(previous_db_password "$CONFIG_PATH")"
 
 	# Copy the sample config into place. The new SimpleRisk release ships
 	# config.sample.php; the entrypoint creates config.php from it before
@@ -562,9 +586,45 @@ EOSQL
 	exit 0
 }
 
+# Succeeds when the database DB_SETUP would create already exists.
+db_exists() {
+	local count
+	count=$(mysql_setup -N -B <<EOSQL
+SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '$(sql_str_escape "$SIMPLERISK_DB_DATABASE")';
+EOSQL
+	) || fatal_error "Was not able to query the database server. Check error above. Exiting."
+	[ "$count" != "0" ]
+}
+
+# Succeeds when the app's own user can read a schema version from the database.
+# db_setup grants that user its privileges as its very last step, so this also
+# means an earlier setup ran to completion.
+db_is_installed() {
+	local version_row
+	local -a tls=()
+	read -ra tls <<< "$(app_db_tls_flags)"
+	version_row=$(MYSQL_PWD="$SIMPLERISK_DB_PASSWORD" mysql -N -B -u "$SIMPLERISK_DB_USERNAME" \
+		-h "$SIMPLERISK_DB_HOSTNAME" -P "$SIMPLERISK_DB_PORT" \
+		${tls[@]+"${tls[@]}"} "$SIMPLERISK_DB_DATABASE" \
+		-e "SELECT value FROM settings WHERE name='db_version';") || return 1
+	[ -n "$version_row" ]
+}
+
 db_setup(){
 	print_log "initial_setup:info" "First time setup. Will wait..."
 	exec_cmd "sleep ${DB_SETUP_WAIT:-20}s > /dev/null 2>&1" "DB_SETUP_WAIT variable is set incorrectly. Exiting."
+
+	# DB_SETUP=automatic stays in the container's environment, so this runs on every
+	# start. Once the database is installed there is nothing to set up. It is never
+	# altered here, and an existing database this container cannot use is an error.
+	# automatic-only is a one-shot install, so it still fails on an existing database.
+	if [ "${DB_SETUP:-}" = "automatic" ] && db_exists; then
+		if db_is_installed; then
+			print_log "initial_setup:info" "Database is already installed. Skipping set up."
+			return 0
+		fi
+		fatal_error "The database '$SIMPLERISK_DB_DATABASE' already exists, but '$SIMPLERISK_DB_USERNAME' cannot read a SimpleRisk installation from it. Either SIMPLERISK_DB_PASSWORD does not match the password it was installed with, or an earlier set up did not finish. Nothing was changed. Exiting."
+	fi
 
 	print_log "initial_setup:info" "Starting database set up"
 
@@ -631,6 +691,7 @@ db_upgrade(){
 }
 
 unset_variables() {
+	unset PREVIOUS_DB_PASSWORD
 	unset DB_SETUP
 	unset DB_SETUP_USER
 	unset DB_SETUP_PASS

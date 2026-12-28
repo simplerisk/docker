@@ -79,12 +79,17 @@ The minimal image uses `ARG TARGETARCH` (set automatically by `docker buildx`) t
 
 If `TARGETARCH` is unset (plain `docker build` without buildx), the amd64 path runs by default.
 
+### Encryption key directory
+
+Both Dockerfiles pre-create `/var/www/simplerisk/includes/Components/Encryption/key`, owned by the web server user, because a new named volume takes its owner and mode from the image directory it covers. `stack.yml` keeps it and the database on named volumes; the two must be kept or removed together.
+
 ### entrypoint.sh (both images)
 
 The entrypoint script handles:
 - Writing `config.php` by substituting env vars via `sed`
 - Automatic database provisioning (`DB_SETUP=automatic|automatic-only|manual|delete`)
 - Headless schema upgrade of an already-installed database (`DB_UPGRADE=automatic|automatic-only`) — runs SimpleRisk's core release-by-release upgrade (`run_database_upgrade_structured`) as the app DB user via `/db-upgrade.php`, emitting the structured per-release JSON to the log; `automatic-only` exits with the upgrade status (used by the EKS release upgrade Job)
+- Re-runs: with `DB_SETUP=automatic` an already installed database is left alone and the container starts; one the app user cannot read is a fatal error, and `automatic-only` still fails on any existing database (`test_db_setup_rerun.sh`)
 - SSL certificate generation: both images use a self-signed Apache cert, no CA. Full-stack generates it at build time; minimal generates it at container startup (`entrypoint.sh`'s `set_ssl_certificate`, skipped if a cert already exists) so the private key isn't baked into the shared image layer.
 - Cron setup (`SIMPLERISK_CRON_SETUP` in minimal; always-on in full-stack)
 - Supervisor start (full-stack) or `apache2-foreground` (minimal)
