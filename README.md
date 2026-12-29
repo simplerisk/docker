@@ -13,6 +13,8 @@ A `stack.yml` file is provided for a stack deployment of the application through
 - [MySQL Database](https://hub.docker.com/_/mysql) (version 8.0.X, as it uses the 8.0 tag)
 - [SMTP Server](https://hub.docker.com/r/namshi/smtp)
 
+The database and the encryption key are kept on named volumes. See [Data to keep](simplerisk-minimal/README.md#data-to-keep) and [Upgrading](simplerisk-minimal/README.md#upgrading), also if you already run an older copy of the file without volumes.
+
 Change its settings according to your needs.
 
 ## Build it yourself

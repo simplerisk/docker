@@ -118,14 +118,20 @@ RUN echo 'upload_max_filesize = 5M' >> /usr/local/etc/php/conf.d/docker-php-uplo
 	sed -i 's/#\(ServerSignature\) On/\1 Off/g' /etc/apache2/conf-enabled/security.conf
 
 # Cleanup /var/www/, creating Simplerisk user on www-data group and setting up ownerships
+# The encryption key directory is not in the bundle (a key is per install). It is
+# created here, owned by the web server user, because Docker copies an image
+# directory's owner and mode onto a new named volume mounted over it; without it
+# the volume is root:root and the app cannot write its key.
 RUN rm -rf /var/www/html && \
 	useradd -G www-data simplerisk && \
 	mkdir -p /var/log/simplerisk && \
 	mkdir -p /var/log/supervisor && \
 	mkdir -p /var/run/supervisor && \
+	mkdir -p /var/www/simplerisk/includes/Components/Encryption/key && \
 	chmod -R 700 /etc/apache2 /var/log/simplerisk /var/run/ /var/www/simplerisk  && \
 	chmod 755 /entrypoint.sh /etc/apache2/foreground.sh && \
-	chown -R simplerisk:www-data /etc/apache2 /var/log/apache2 /var/log/simplerisk /var/log/supervisor /var/run/ /var/www/simplerisk
+	chown -R simplerisk:www-data /etc/apache2 /var/log/apache2 /var/log/simplerisk /var/log/supervisor /var/run/ /var/www/simplerisk && \
+	chmod 770 /var/www/simplerisk/includes/Components/Encryption/key
 
 # Data to save
 VOLUME [ "/var/log", "/etc/apache2/ssl", "/var/www/simplerisk" ]

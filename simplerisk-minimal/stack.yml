@@ -8,16 +8,26 @@ services:
     - DB_SETUP=automatic
     - DB_SETUP_PASS=simplerisk_setup
     - SIMPLERISK_DB_HOSTNAME=mysql
+    - SIMPLERISK_DB_PASSWORD=simplerisk_app
     image: simplerisk/simplerisk-minimal:20261105-001
     ports:
     - "80:80"
     - "443:443"
+    volumes:
+    # Encryption key. Keep it with the database: neither is usable without the other.
+    - simplerisk-key:/var/www/simplerisk/includes/Components/Encryption/key
 
   mysql:
     command: mysqld --sql_mode="NO_ENGINE_SUBSTITUTION"
     environment:
     - MYSQL_ROOT_PASSWORD=simplerisk_setup
     image: mysql:8.0
+    volumes:
+    - simplerisk-db:/var/lib/mysql
 
   smtp:
     image: namshi/smtp
+
+volumes:
+  simplerisk-key:
+  simplerisk-db:

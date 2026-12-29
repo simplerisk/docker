@@ -41,6 +41,14 @@ check  "testing back-compat: COPY context"  "COPY ./simplerisk/ /var/www/simpler
 ./generate_dockerfile.sh 20260709-001
 check  "version back-compat: downloader stage" "FROM alpine/curl"
 
+# the key directory is pre-created in the image, so a new named volume mounted there
+# is writable by the web server user
+for mode in context download; do
+  ./generate_dockerfile.sh 20260709-001 "$mode"
+  check "$mode: creates the encryption key directory" "mkdir -p /var/www/simplerisk/includes/Components/Encryption/key"
+  check "$mode: key directory is group-writable"      "chmod 770 /var/www/simplerisk/includes/Components/Encryption/key"
+done
+
 # invalid source-mode is rejected
 if ./generate_dockerfile.sh 20260709-001 bogus >/tmp/bogus-mode.out.$$ 2>&1; then
   echo "FAIL: invalid source-mode should be rejected (exited 0)"; fail=1
