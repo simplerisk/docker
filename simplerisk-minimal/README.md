@@ -86,6 +86,35 @@ The image also declares `/var/www/simplerisk` as a volume. Without `-V`, Compose
 
 Then upgrade the database schema by opening SimpleRisk as an administrator, or set `DB_UPGRADE=automatic`.
 
+### If the Encryption Extra is enabled
+
+Up to release `20261105-001`, the Encryption Extra keeps its key in one file, `extras/encryption/includes/init.php`. That file is on the anonymous volume, so both `-V` and `docker compose down` leave it behind. Releases that manage their own encryption key need it once: the database upgrade copies it to `l1.php` in the key directory, which is what reads your existing encrypted data. Without it that upgrade refuses to run, and data the Extra encrypted cannot be read.
+
+1. **Before using `-V` or `down`**, copy the Extras out and check that the key is in the copy:
+
+   ```
+   docker compose -f stack.yml cp simplerisk:/var/www/simplerisk/extras ./simplerisk-extras
+   grep -c "ENCODED_KEY', '." ./simplerisk-extras/encryption/includes/init.php
+   ```
+
+   It must print `1`. If it prints `0` or an error, stop and find the key before you go on. Store the copy as carefully as the key directory: it holds the key.
+
+2. Recreate the container as above, with `DB_UPGRADE` **not** set. Otherwise the upgrade starts before the key is back.
+
+3. Put the Extras back, owned by the web server user:
+
+   ```
+   docker compose -f stack.yml exec simplerisk mkdir -p /var/www/simplerisk/extras
+   docker compose -f stack.yml cp ./simplerisk-extras/. simplerisk:/var/www/simplerisk/extras/
+   docker compose -f stack.yml exec -u root simplerisk chown -R simplerisk:www-data /var/www/simplerisk/extras
+   ```
+
+4. Upgrade the database, then check that the key directory has both `k1.php` and `l1.php`, and back it up:
+
+   ```
+   docker compose -f stack.yml exec simplerisk ls -l /var/www/simplerisk/includes/Components/Encryption/key
+   ```
+
 ### If your `stack.yml` has no `volumes` section
 
 Older copies kept the database on an anonymous volume. Switching to the new file starts MySQL on a new, **empty** volume, so move the data over. Before changing anything, with the old stack running:
@@ -94,14 +123,14 @@ Older copies kept the database on an anonymous volume. Switching to the new file
 docker compose -f stack.yml exec mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --no-tablespaces simplerisk' > simplerisk.sql
 ```
 
-Check that the file is complete (its last line says `Dump completed`). Also copy out the key directory if it has files in it, and any Extras. Then switch to the new `stack.yml`, start it once so that it creates the database and its user, and load the dump:
+Check that the file is complete (its last line says `Dump completed`). Also copy out the key directory if it has files in it, and any Extras. If the Encryption Extra is enabled, do step 1 of [the section above](#if-the-encryption-extra-is-enabled) now: the next commands replace the volume that holds its key. Then switch to the new `stack.yml`, start it once so that it creates the database and its user, and load the dump:
 
 ```
 docker compose -f stack.yml up -d -V
 docker compose -f stack.yml exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" simplerisk' < simplerisk.sql
 ```
 
-Keep the same image version for this step and upgrade afterwards.
+Keep the same image version for this step and upgrade afterwards. Extras go back after that upgrade's `-V`, not before it.
 
 ## Environment variables
 
